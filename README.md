@@ -26,7 +26,99 @@ Fluxo de escrita:
 
 ## Diagramas
 
-### Comunicação entre serviços
+### Domínios por serviço
+
+Cada serviço de domínio combina escrita event-sourced, projeção local e, quando necessário, consumo de eventos de outro serviço. O BFF não mantém agregados de negócio: apenas autentica, agrega e encaminha chamadas.
+
+#### BFF
+
+```mermaid
+flowchart LR
+    C[Cliente] -->|HTTP + JWT| AUTH[Passport\nauth:api]
+    AUTH --> API[Rotas públicas /api]
+    API --> TC[TeamServiceClient]
+    API --> MC[MatchServiceClient]
+    API --> SC[StandingsServiceClient]
+    API --> U[(bff_db\nusers + OAuth)]
+    TC -->|HMAC| TS[team-service]
+    MC -->|HMAC| MS[match-service]
+    SC -->|HMAC| SS[standings-service]
+```
+
+| Área | Responsabilidade | Estado |
+| --- | --- | --- |
+| Autenticação | Login, logout, usuário autenticado e emissão/validação de token Passport | `bff_db` (users/OAuth) |
+| Agregação | Expõe a API pública, valida o JWT e assina chamadas internas com HMAC | Sem agregados de domínio |
+| Clientes | Encaminha operações para team, match e standings | — |
+
+#### team-service
+
+```mermaid
+flowchart LR
+    API[API interna\n/teams /players] --> TH[Team commands]
+    API --> PH[Player commands]
+    TH --> TA[Team aggregate]
+    PH --> PA[Player aggregate]
+    TA --> ES[(domain_events)]
+    PA --> ES
+    TA --> OB[(outbox_events)]
+    PA --> OB
+    TH --> P[TeamProjector]
+    PH --> P
+    P --> RM[(teams\nplayers)]
+    W[team-worker\noutbox:relay] --> OB
+    W -->|publish| SNS[(SNS\nfutsal-team-events)]
+```
+
+| Agregado | Eventos | Read model |
+| --- | --- | --- |
+| `Team` | `team.created`, `team.updated`, `team.deactivated` | `teams` |
+| `Player` | `player.registered`, `player.transferred`, `player.removed` | `players` |
+
+O `team-worker` publica os eventos pendentes de `outbox_events` no tópico `futsal-team-events` e marca cada registro como publicado.
+
+#### match-service
+
+```mermaid
+flowchart LR
+    API[API interna\n/matches] --> H[Match commands]
+    H --> MA[MatchAggregate]
+    MA --> ES[(domain_events)]
+    MA --> OB[(outbox_events)]
+    H --> P[MatchProjector]
+    P --> RM[(matches\nmatch_goals)]
+    Q[SQS\nmatch-team-events] --> C[events:consume-team]
+    C --> SY[SyncKnownTeamsHandler]
+    SY --> K[(known_teams\nknown_players)]
+    W[match-worker\noutbox:relay] --> OB
+    W -->|publish| SNS[(SNS\nfutsal-match-events.fifo)]
+```
+
+| Origem | Eventos | Read model |
+| --- | --- | --- |
+| `MatchAggregate` | `match.scheduled`, `match.started`, `match.goal_scored`, `match.finished`, `match.cancelled` | `matches`, `match_goals` |
+| Consumo de `futsal-team-events` | `team.created`, `team.updated`, `team.deactivated`, `player.registered`, `player.transferred`, `player.removed` | `known_teams`, `known_players` |
+
+O `match-worker` roda o relay da outbox para `futsal-match-events.fifo` e o consumidor `events:consume-team`, que mantém a cópia local de times e jogadores.
+
+#### standings-service
+
+```mermaid
+flowchart LR
+    Q[SQS\nstandings-match-events.fifo] --> C[events:consume-match]
+    C --> H[SyncMatchResultsHandler]
+    H --> P[StandingsProjector]
+    P --> RM[(match_results\nteam_standings)]
+    API[API interna\n/standings] --> RM
+```
+
+| Origem | Evento processado | Read model |
+| --- | --- | --- |
+| Consumo de `futsal-match-events.fifo` | `match.finished` | `match_results`, `team_standings` |
+
+O serviço não possui agregado próprio. O consumidor usa `processed_events` para garantir idempotência; eventos `match.cancelled` chegam pela assinatura, mas não alteram a classificação.
+
+### Comunicação síncrona
 
 ```mermaid
 flowchart LR
@@ -62,7 +154,52 @@ flowchart LR
     S --> SDB
 ```
 
-### Publicação de eventos (Transactional Outbox → SNS)
+### Eventos, tópicos e filas
+
+O BFF nunca publica eventos. Apenas `team-service` e `match-service` produzem eventos via outbox; `match-service` e `standings-service` consomem das filas.
+
+```mermaid
+flowchart LR
+    subgraph Team[team-service]
+        TW[team-worker\noutbox:relay]
+    end
+
+    subgraph Match[match-service]
+        MW[match-worker\noutbox:relay]
+        MC[events:consume-team]
+    end
+
+    subgraph Standings[standings-service]
+        SC[events:consume-match]
+    end
+
+    TSN[(SNS\nfutsal-team-events\nstandard)]
+    MSN[(SNS\nfutsal-match-events.fifo\nFIFO)]
+    TQ[(SQS\nmatch-team-events\nstandard)]
+    TQDLQ[(SQS\nmatch-team-events-dlq\nstandard)]
+    SQ[(SQS\nstandings-match-events.fifo\nFIFO)]
+    SQDLQ[(SQS\nstandings-match-events-dlq.fifo\nFIFO)]
+
+    TW -->|publish| TSN
+    TSN -->|filter: team.created/updated/deactivated\nplayer.registered/transferred/removed| TQ
+    TQ -->|redrive após 5 recebimentos| TQDLQ
+    TQ --> MC
+    MW -->|publish| MSN
+    MSN -->|filter: match.finished\nmatch.cancelled| SQ
+    SQ -->|redrive após 5 recebimentos| SQDLQ
+    SQ --> SC
+```
+
+| Recurso | Tipo | Produtor | Consumidor | Filtro | DLQ |
+| --- | --- | --- | --- | --- | --- |
+| `futsal-team-events` | SNS standard | `team-worker` | `match-worker` | `team.created`, `team.updated`, `team.deactivated`, `player.registered`, `player.transferred`, `player.removed` | — |
+| `match-team-events` | SQS standard | SNS `futsal-team-events` | `match-worker` (`events:consume-team`) | — | `match-team-events-dlq` (5 recebimentos) |
+| `futsal-match-events.fifo` | SNS FIFO | `match-worker` | `standings-worker` | `match.finished`, `match.cancelled` | — |
+| `standings-match-events.fifo` | SQS FIFO | SNS `futsal-match-events.fifo` | `standings-worker` (`events:consume-match`) | — | `standings-match-events-dlq.fifo` (5 recebimentos) |
+
+As assinaturas usam `RawMessageDelivery=true`; o payload entregue no SQS é o próprio envelope do evento.
+
+#### Outbox transacional
 
 ```mermaid
 flowchart LR
@@ -82,7 +219,7 @@ flowchart LR
     REL -->|marca publicado| OB
 ```
 
-### Consumo de eventos (SNS → SQS → Worker → Projeção)
+#### Consumo idempotente
 
 ```mermaid
 flowchart LR
@@ -93,45 +230,67 @@ flowchart LR
     CW -->|delete message| SQS
 ```
 
-### Cadeia: Team → Match (sincronização de times/jogadores)
+### Arquitetura de infraestrutura
+
+Os containers compartilham a rede padrão do Docker Compose. PostgreSQL, LocalStack, Loki e Grafana usam volumes nomeados para persistir dados entre reinícios.
 
 ```mermaid
-flowchart LR
-    subgraph Team[team-service]
-        TAPI[API] -->|team/player events| TDB[(team_db\nevent_store + outbox)]
-        TW[team-worker\noutbox:relay] --> TDB
+flowchart TB
+    C[Cliente] -->|HTTP + JWT| BFF[bff\n:8000]
+
+    subgraph App[Rede Docker Compose]
+        BFF
+        TS[team-service\n:8001]
+        TW[team-worker]
+        MS[match-service\n:8002]
+        MW[match-worker]
+        SS[standings-service\n:8003]
+        SW[standings-worker]
+        PG[(PostgreSQL 17\n:5432\nbff_db + team_db\nmatch_db + standings_db\nfutsal_test_db)]
+        LS[(LocalStack 3\n:4566\nSNS + SQS)]
+        OTEL[otel-collector\n:4318 OTLP HTTP\n:4317 OTLP gRPC]
+        LOKI[(Loki\n:3100)]
+        GRAF[Grafana\n:3000]
     end
 
-    TW -->|publish| TT[(SNS\nfutsal-team-events)]
-    TT -->|team.created/updated/deactivated\nplayer.registered/transferred/removed| TQ[(SQS\nmatch-team-events)]
+    BFF -->|HMAC| TS
+    BFF -->|HMAC| MS
+    BFF -->|HMAC| SS
 
-    subgraph Match[match-service]
-        MW[match-worker\nevents:consume-team] -->|SyncKnownTeams| MDB[(match_db\nknown_teams\nknown_players)]
-        MAPI[API] --> MDB
-    end
+    BFF --> PG
+    TS --> PG
+    MS --> PG
+    SS --> PG
 
-    TQ --> MW
+    TW -->|outbox:relay| LS
+    MW -->|outbox:relay| LS
+    MW -->|events:consume-team| LS
+    SW -->|events:consume-match| LS
+
+    BFF -.->|OTLP logs| OTEL
+    TS -.->|OTLP logs| OTEL
+    MS -.->|OTLP logs| OTEL
+    SS -.->|OTLP logs| OTEL
+    TW -.->|OTLP logs| OTEL
+    MW -.->|OTLP logs| OTEL
+    SW -.->|OTLP logs| OTEL
+    OTEL --> LOKI --> GRAF
 ```
 
-### Cadeia: Match → Standings (classificação)
-
-```mermaid
-flowchart LR
-    subgraph Match[match-service]
-        MAPI[API] -->|match events| MDB[(match_db\nevent_store + outbox)]
-        MW[match-worker\noutbox:relay] --> MDB
-    end
-
-    MW -->|publish| MT[(SNS\nfutsal-match-events.fifo)]
-    MT -->|match.finished| SQ[(SQS\nstandings-match-events.fifo)]
-
-    subgraph Standings[standings-service]
-        SW[standings-worker\nevents:consume-match] -->|SyncMatchResults\nStandingsProjector| SDB[(standings_db\nteam_standings\nmatch_results)]
-        SAPI[API /standings] --> SDB
-    end
-
-    SQ --> SW
-```
+| Container | Imagem | Porta | Função | Volume |
+| --- | --- | --- | --- | --- |
+| `futsal-postgres` | `postgres:17` | `5432` | Bancos dos quatro serviços e banco de testes | `futsal_event_sourcing_postgres_data` |
+| `futsal-localstack` | `localstack/localstack:3` | `4566` | SNS, SQS, DLQs e `init.sh` | `futsal_event_sourcing_localstack_data` |
+| `futsal-bff` | imagem do BFF | `8000` | Autenticação, API pública e agregação | — |
+| `futsal-team-service` | imagem do team-service | `8001` | API de times e jogadores | — |
+| `futsal-team-worker` | imagem do team-service | — | Relay da outbox | — |
+| `futsal-match-service` | imagem do match-service | `8002` | API de partidas | — |
+| `futsal-match-worker` | imagem do match-service | — | Relay da outbox + consumo de times | — |
+| `futsal-standings-service` | imagem do standings-service | `8003` | API de classificação | — |
+| `futsal-standings-worker` | imagem do standings-service | — | Consumo de resultados | — |
+| `futsal-otel-collector` | `otel/opentelemetry-collector-contrib:0.149.0` | `4317`, `4318` | Recebe logs OTLP e exporta para o Loki | — |
+| `futsal-loki` | `grafana/loki:3.7.9` | `3100` | Armazena logs | `futsal_event_sourcing_loki_data` |
+| `futsal-grafana` | `grafana/grafana:13.2.6` | `3000` | Dashboards provisionados | `futsal_event_sourcing_grafana_data` |
 
 ## Requisitos
 
@@ -196,7 +355,7 @@ E2E:
 
 ## Observabilidade
 
-Os serviços enviam logs via OTLP para o `otel-collector`, que exporta para o Loki usando o endpoint OTLP nativo. O Grafana é provisionado com o datasource Loki e o dashboard `Futsal - Logs`.
+Os serviços enviam logs via OTLP para o `otel-collector`, que exporta para o Loki usando o endpoint OTLP nativo. O Grafana é provisionado com o datasource Loki e o dashboard `Futsal - Observabilidade`.
 
 - Canal de log: `otlp` em `config/logging.php` (pacote `futsal/observability`).
 - `LOG_STACK=single,otlp`: mantém o arquivo local e envia a cópia via OTLP.
@@ -206,10 +365,12 @@ Os serviços enviam logs via OTLP para o `otel-collector`, que exporta para o Lo
 - O middleware de observabilidade inicia um span por requisição, propaga `traceparent` para os serviços internos e registra `trace_id`/`span_id` em cada log.
 - Workers registram `Outbox events relayed`, `Team events consumed` e `Match events consumed` quando processam eventos. Fora de requisições HTTP, `request_id`, `correlation_id` e `trace_id` ficam nulos.
 - Labels no Loki: `service_name`, `service_namespace`, `deployment_environment`.
-- O dashboard `Futsal - Logs` atualiza automaticamente a cada 10s; use `Serviço = All` e o intervalo `Last 1 hour` para ver todos os serviços.
+- O dashboard `Futsal - Observabilidade` atualiza automaticamente a cada 10s; use `Serviço = All` e o intervalo `Last 1 hour` para ver todos os serviços.
+- Métricas da API são derivadas dos próprios logs HTTP (`message="HTTP request"`, `context.status` e `context.duration_ms`), sem Prometheus: requests/min, latência p95/p99, taxa de erro 5xx, status HTTP, erros 4xx/5xx, top endpoints e endpoints mais lentos.
+- O dashboard também mostra volume de logs por nível e throughput dos workers por minuto.
 - Retenção: 7 dias.
 
-Abrir: `http://localhost:3000` e selecionar o dashboard `Futsal - Logs`.
+Abrir: `http://localhost:3000` e selecionar o dashboard `Futsal - Observabilidade`.
 
 Smoke test:
 
