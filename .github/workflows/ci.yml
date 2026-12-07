@@ -50,6 +50,9 @@ jobs:
           tools: composer:v2
       - name: Install dependencies
         run: composer install --no-interaction --prefer-dist
+      - name: Generate Passport keys
+        if: matrix.project == 'bff'
+        run: php artisan passport:keys --force --no-interaction
       - name: Tests
         run: composer test
       - name: Pint
