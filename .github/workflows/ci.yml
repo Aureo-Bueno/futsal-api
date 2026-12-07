@@ -22,6 +22,11 @@ jobs:
     defaults:
       run:
         working-directory: ${{ matrix.project }}
+    env:
+      APP_ENV: testing
+      APP_KEY: base64:YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE=
+      INTERNAL_HMAC_SECRET: ci-secret
+
     services:
       postgres:
         image: postgres:17
