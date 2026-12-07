@@ -22,6 +22,10 @@ return [
         'key' => env('RESEND_API_KEY'),
     ],
 
+    'internal' => [
+        'secret' => env('INTERNAL_HMAC_SECRET', 'local-secret'),
+    ],
+
     'match' => [
         'url' => env('MATCH_SERVICE_URL', 'http://match-service:8002'),
     ],

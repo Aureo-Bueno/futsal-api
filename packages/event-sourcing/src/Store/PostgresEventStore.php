@@ -7,12 +7,15 @@ namespace Futsal\EventSourcing\Store;
 use DateTimeImmutable;
 use Futsal\Contracts\EventEnvelope;
 use Futsal\EventSourcing\Exceptions\ConcurrencyException;
+use Futsal\EventSourcing\Versioning\EventUpcasterRegistry;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 final class PostgresEventStore implements EventStore
 {
+    public function __construct(private readonly EventUpcasterRegistry $upcasters) {}
+
     public function load(string $aggregateType, string $aggregateId): array
     {
         return DB::table('domain_events')
@@ -20,7 +23,7 @@ final class PostgresEventStore implements EventStore
             ->where('aggregate_id', $aggregateId)
             ->orderBy('aggregate_version')
             ->get()
-            ->map(fn ($row): EventEnvelope => new EventEnvelope(
+            ->map(fn ($row): EventEnvelope => $this->upcasters->upcast(new EventEnvelope(
                 eventId: (string) $row->id,
                 eventType: (string) $row->event_type,
                 eventVersion: (int) $row->event_version,
@@ -31,7 +34,7 @@ final class PostgresEventStore implements EventStore
                 metadata: json_decode((string) $row->metadata, true, 512, JSON_THROW_ON_ERROR),
                 occurredAt: new DateTimeImmutable((string) $row->occurred_at),
                 producer: (string) $row->producer,
-            ))
+            )))
             ->all();
     }
 

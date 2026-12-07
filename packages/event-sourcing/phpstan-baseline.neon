@@ -1,0 +1,43 @@
+parameters:
+	ignoreErrors:
+		-
+			message: '#^Instanceof between Futsal\\EventSourcing\\DomainEvent and Futsal\\Contracts\\EventEnvelope will always evaluate to false\.$#'
+			identifier: instanceof.alwaysFalse
+			count: 1
+			path: src/AggregateRoot.php
+
+		-
+			message: '#^Function now not found\.$#'
+			identifier: function.notFound
+			count: 3
+			path: src/Outbox/OutboxRecorder.php
+
+		-
+			message: '#^Function now not found\.$#'
+			identifier: function.notFound
+			count: 8
+			path: src/Outbox/OutboxRelay.php
+
+		-
+			message: '#^Function report not found\.$#'
+			identifier: function.notFound
+			count: 1
+			path: src/Outbox/OutboxRelay.php
+
+		-
+			message: '#^Function now not found\.$#'
+			identifier: function.notFound
+			count: 2
+			path: src/Outbox/OutboxReplay.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>id" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: src/Projection/InboxEventSource.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>global_position" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: src/Projection/LocalEventStoreSource.php

@@ -6,10 +6,14 @@
         "php": "^8.5",
         "futsal/contracts": "@dev",
         "illuminate/database": "^13.0",
+        "illuminate/console": "^13.0",
         "illuminate/support": "^13.0",
         "aws/aws-sdk-php": "^3.0"
     },
     "require-dev": {
+        "larastan/larastan": "^3.0",
+        "laravel/pint": "^1.27",
+        "phpstan/phpstan": "^2.1",
         "phpunit/phpunit": "^13.4"
     },
     "repositories": [
@@ -17,6 +21,11 @@
     ],
     "autoload": { "psr-4": { "Futsal\\EventSourcing\\": "src/" } },
     "autoload-dev": { "psr-4": { "Futsal\\EventSourcing\\Tests\\": "tests/" } },
+    "scripts": {
+        "lint": "pint --test",
+        "analyse": "phpstan analyse --no-progress",
+        "test": "vendor/bin/phpunit"
+    },
     "minimum-stability": "stable",
     "prefer-stable": true
 }

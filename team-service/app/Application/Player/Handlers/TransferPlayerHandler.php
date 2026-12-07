@@ -8,6 +8,7 @@ use App\Application\Team\Projectors\TeamProjector;
 use App\Domain\Player\Exceptions\PlayerDomainException;
 use App\Domain\Player\Player;
 use Futsal\Contracts\Topics;
+use Futsal\EventSourcing\Concurrency\RetryOnConcurrency;
 use Futsal\EventSourcing\Repository\AggregateRepository;
 use Futsal\EventSourcing\Store\EventStore;
 use Illuminate\Support\Facades\DB;
@@ -19,9 +20,15 @@ final class TransferPlayerHandler
         private readonly AggregateRepository $repository,
         private readonly EventStore $store,
         private readonly TeamProjector $projector,
+        private readonly RetryOnConcurrency $retry,
     ) {}
 
     public function handle(string $id, string $toTeamId): void
+    {
+        $this->retry->run(fn () => $this->apply($id, $toTeamId));
+    }
+
+    private function apply(string $id, string $toTeamId): void
     {
         $events = $this->store->load('player', $id);
 

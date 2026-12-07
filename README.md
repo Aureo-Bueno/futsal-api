@@ -8,8 +8,8 @@ Monorepo event-sourced com BFF fino e três serviços de domínio.
 - `team-service/`: times e jogadores (event store + projeção) + `team-worker` de outbox.
 - `match-service/`: partidas e regras de jogo + `match-worker` de outbox e consumo de times.
 - `standings-service/`: classificação como projeção somente leitura + `standings-worker` de consumo de partidas.
-- `packages/contracts/`: envelope de eventos e assinatura interna.
-- `packages/event-sourcing/`: agregados, event store, outbox e consumo SQS.
+- `packages/contracts/`: envelope/versão de eventos e assinatura/guard interno.
+- `packages/event-sourcing/`: agregados, event store, outbox (claim/retry/replay), consumo SQS, upcast de versão e reprojeção.
 
 Cada serviço de domínio usa a mesma imagem para dois containers:
 
@@ -19,10 +19,10 @@ Cada serviço de domínio usa a mesma imagem para dois containers:
 Fluxo de escrita:
 
 1. BFF valida o token e assina a chamada interna.
-2. Serviço de domínio valida a assinatura, carrega o agregado, grava eventos e outbox na mesma transação.
-3. Worker de outbox publica no SNS.
+2. Serviço de domínio valida a assinatura, carrega o agregado, grava eventos e outbox na mesma transação (`event_version = 1`); conflitos otimistas são retentados antes de falhar.
+3. Worker de outbox faz claim exclusivo das mensagens pendentes, publica no SNS e marca como `published` (falhas voltam para retry/replay).
 4. SNS entrega no SQS.
-5. `standings-worker` consome `match.finished` e atualiza `team_standings`.
+5. `standings-worker` consome idempotentemente, grava inbox e atualiza `team_standings` (reprojeção disponível a partir da inbox local).
 
 ## Diagramas
 
@@ -75,7 +75,7 @@ flowchart LR
 | `Team` | `team.created`, `team.updated`, `team.deactivated` | `teams` |
 | `Player` | `player.registered`, `player.transferred`, `player.removed` | `players` |
 
-O `team-worker` publica os eventos pendentes de `outbox_events` no tópico `futsal-team-events` e marca cada registro como publicado.
+O `team-worker` publica os eventos pendentes de `outbox_events` no tópico `futsal-team-events` com claim exclusivo (`locked_at/locked_by`) e marca cada registro como publicado; falhas fazem backoff e podem ser reprocessadas via `outbox:replay`.
 
 #### match-service
 
@@ -99,7 +99,7 @@ flowchart LR
 | `MatchAggregate` | `match.scheduled`, `match.started`, `match.goal_scored`, `match.finished`, `match.cancelled` | `matches`, `match_goals` |
 | Consumo de `futsal-team-events` | `team.created`, `team.updated`, `team.deactivated`, `player.registered`, `player.transferred`, `player.removed` | `known_teams`, `known_players` |
 
-O `match-worker` roda o relay da outbox para `futsal-match-events.fifo` e o consumidor `events:consume-team`, que mantém a cópia local de times e jogadores.
+O `match-worker` roda o relay da outbox (claim/retry) para `futsal-match-events.fifo` e o consumidor `events:consume-team`, que mantém a cópia local de times e jogadores.
 
 #### standings-service
 
@@ -116,7 +116,7 @@ flowchart LR
 | --- | --- | --- |
 | Consumo de `futsal-match-events.fifo` | `match.finished` | `match_results`, `team_standings` |
 
-O serviço não possui agregado próprio. O consumidor usa `processed_events` para garantir idempotência; eventos `match.cancelled` chegam pela assinatura, mas não alteram a classificação.
+O serviço não possui agregado próprio. O consumidor usa `processed_events` para idempotência, grava `inbox_events` (fonte do rebuild local) e aplica só `match.finished`; eventos `match.cancelled` chegam pela assinatura, mas não alteram a classificação.
 
 ### Comunicação síncrona
 
@@ -330,6 +330,11 @@ Workers `team-worker`, `match-worker` e `standings-worker` não expõem portas.
 - `GET /api/standings`
 - Aliases somente leitura: `/api/team`, `/api/teamMatch`, `/api/teamClassification`
 
+## Qualidade e CI
+
+- CI (`.github/workflows/ci.yml`): matriz com os 4 apps e 3 pacotes; serviços com Postgres 17 executam `pint --test`, `phpstan analyse --no-progress` e `phpunit`.
+- Local por projeto: `composer lint`, `composer analyse`, `composer test` (Pint + Larastan/PHPStan + PHPUnit).
+
 ## Testes
 
 ```bash
@@ -351,7 +356,12 @@ E2E:
   - `team-worker`: `php artisan outbox:relay --daemon`.
   - `match-worker`: `outbox:relay --daemon` + `events:consume-team`.
   - `standings-worker`: `events:consume-match`.
-- Reprojeção: `php artisan standings:rebuild`.
+- Reprojeção: `php artisan standings:rebuild` (lê `inbox_events`) e, por serviço, `php artisan team:rebuild` / `php artisan match:rebuild` (lê `domain_events` local). `--after=` retoma por checkpoint; sem `--after` o read model é resetado.
+- Outbox: `php artisan outbox:replay --limit=100 --attempts=0` para reencaminhar eventos `failed` (team/match).
+
+## Segurança
+
+- Comunicação interna assinada por HMAC (`X-Internal-*`) com segredo compartilhado; em `APP_ENV=production` o boot falha se `INTERNAL_HMAC_SECRET` ou `APP_KEY` estiverem no valor default (guard de produção).
 
 ## Observabilidade
 

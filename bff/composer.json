@@ -19,10 +19,12 @@
   "require-dev": {
     "darkaonline/l5-swagger": "^11.3.0",
     "fakerphp/faker": "^1.24.1",
+    "larastan/larastan": "^3.0",
     "laravel/pint": "^1.32.1",
     "laravel/sail": "^1.69.0",
     "mockery/mockery": "^1.6.15",
     "nunomaduro/collision": "^8.9.5",
+    "phpstan/phpstan": "^2.1",
     "phpunit/phpunit": "^13.4.6",
     "spatie/laravel-ignition": "^2.13.0"
   },
@@ -51,7 +53,10 @@
     ],
     "post-create-project-cmd": [
       "@php artisan key:generate --ansi"
-    ]
+    ],
+    "lint": "pint --test",
+    "analyse": "phpstan analyse --no-progress",
+    "test": "@php artisan test"
   },
   "extra": {
     "laravel": {

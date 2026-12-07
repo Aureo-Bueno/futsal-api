@@ -4,67 +4,31 @@ declare(strict_types=1);
 
 namespace App\Console\Commands;
 
+use App\Application\Standings\MatchResultsProjection;
 use App\Application\Standings\StandingsProjector;
-use Futsal\Contracts\Internal\RequestSigner;
-use Illuminate\Console\Command;
-use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Http;
-use Illuminate\Support\Str;
+use Futsal\EventSourcing\Console\RebuildProjectionCommand;
+use Futsal\EventSourcing\Projection\EventSource;
+use Futsal\EventSourcing\Projection\InboxEventSource;
+use Futsal\EventSourcing\Versioning\EventUpcasterRegistry;
 
-final class RebuildStandingsCommand extends Command
+final class RebuildStandingsCommand extends RebuildProjectionCommand
 {
-    protected $signature = 'standings:rebuild';
+    protected $signature = 'standings:rebuild {--after=} {--batch=500}';
 
-    protected $description = 'Reconstrói a classificação a partir do event store de partidas';
+    protected $description = 'Reconstrói a classificação a partir do inbox local';
 
-    public function handle(StandingsProjector $projector, RequestSigner $signer): int
+    protected function projection(): MatchResultsProjection
     {
-        DB::transaction(function (): void {
-            DB::table('match_results')->delete();
-            DB::table('team_standings')->delete();
-        });
+        return new MatchResultsProjection($this->laravel->make(StandingsProjector::class));
+    }
 
-        $after = 0;
+    protected function source(EventUpcasterRegistry $upcasters): EventSource
+    {
+        return new InboxEventSource($upcasters);
+    }
 
-        do {
-            $path = '/internal/events';
-            $timestamp = (string) time();
-            $signature = $signer->sign('GET', $path, '', $timestamp);
-
-            $response = Http::withHeaders([
-                'X-User-Id' => '00000000-0000-0000-0000-000000000000',
-                'X-Request-Id' => (string) Str::uuid(),
-                'X-Correlation-Id' => (string) Str::uuid(),
-                'X-Internal-Timestamp' => $timestamp,
-                'X-Signature' => $signature,
-            ])->get(rtrim((string) config('services.match.url'), '/').$path, [
-                'after' => $after,
-                'limit' => 1000,
-            ]);
-
-            $response->throw();
-
-            $events = $response->json('events', []);
-
-            foreach ($events as $event) {
-                $after = (int) $event['global_position'];
-
-                if ($event['event_type'] !== 'match.finished') {
-                    continue;
-                }
-
-                $projector->applyMatchResult(
-                    (string) $event['payload']['match_id'],
-                    (string) $event['payload']['home_team_id'],
-                    (string) $event['payload']['away_team_id'],
-                    (int) $event['payload']['home_score'],
-                    (int) $event['payload']['away_score'],
-                );
-            }
-        } while (count($events) === 1000);
-
-        $this->info('Standings rebuilt');
-
-        return self::SUCCESS;
+    protected function projectionName(): string
+    {
+        return 'team_standings';
     }
 }

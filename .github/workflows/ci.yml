@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        project:
+          - packages/contracts
+          - packages/event-sourcing
+          - packages/observability
+          - bff
+          - team-service
+          - match-service
+          - standings-service
+    defaults:
+      run:
+        working-directory: ${{ matrix.project }}
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: futsal_test_db
+          POSTGRES_USER: futsal
+          POSTGRES_PASSWORD: futsal
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd=pg_isready
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          extensions: pdo_pgsql, json, mbstring
+          tools: composer:v2
+      - name: Install dependencies
+        run: composer install --no-interaction --prefer-dist
+      - name: Tests
+        run: composer test
+      - name: Pint
+        run: composer lint
+      - name: PHPStan
+        run: composer analyse

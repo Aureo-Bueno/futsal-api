@@ -38,6 +38,13 @@ final class SyncMatchResultsHandler implements DomainEventHandler
                 );
             }
 
+            DB::table('inbox_events')->insert([
+                'event_id' => $event->eventId,
+                'event_type' => $event->eventType,
+                'envelope' => json_encode($event->toArray(), JSON_THROW_ON_ERROR),
+                'received_at' => now(),
+            ]);
+
             DB::table('processed_events')->insert([
                 'consumer' => self::CONSUMER,
                 'event_id' => $event->eventId,

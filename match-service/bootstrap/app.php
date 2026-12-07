@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Middleware\VerifyInternalSignature;
+use Futsal\EventSourcing\Exceptions\ConcurrencyException;
 use Futsal\Observability\Http\RequestObservabilityMiddleware;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
@@ -23,6 +24,10 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
+        $exceptions->render(function (ConcurrencyException $exception) {
+            return response()->json(['message' => $exception->getMessage()], 409);
+        });
+
         $exceptions->render(function (DomainException $exception) {
             return response()->json(['message' => $exception->getMessage()], 422);
         });

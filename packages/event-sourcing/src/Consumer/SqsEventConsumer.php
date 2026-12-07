@@ -6,6 +6,7 @@ namespace Futsal\EventSourcing\Consumer;
 
 use Aws\Sqs\SqsClient;
 use Futsal\Contracts\EventEnvelope;
+use Futsal\EventSourcing\Versioning\EventUpcasterRegistry;
 use Psr\Log\LoggerInterface;
 use Throwable;
 
@@ -14,6 +15,7 @@ final class SqsEventConsumer
     public function __construct(
         private readonly SqsClient $sqs,
         private readonly LoggerInterface $logger,
+        private readonly EventUpcasterRegistry $upcasters,
     ) {}
 
     public function consume(string $queueUrl, DomainEventHandler $handler, int $maxMessages = 10): int
@@ -30,7 +32,7 @@ final class SqsEventConsumer
         foreach ($result->get('Messages') ?? [] as $message) {
             try {
                 $payload = json_decode((string) $message['Body'], true, 512, JSON_THROW_ON_ERROR);
-                $handler->handle(EventEnvelope::fromArray($payload));
+                $handler->handle($this->upcasters->upcast(EventEnvelope::fromArray($payload)));
 
                 $this->sqs->deleteMessage([
                     'QueueUrl' => $queueUrl,

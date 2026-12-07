@@ -8,6 +8,7 @@ use App\Application\Match\Projectors\MatchProjector;
 use App\Domain\Match\Exceptions\MatchDomainException;
 use App\Domain\Match\MatchAggregate;
 use Futsal\Contracts\Topics;
+use Futsal\EventSourcing\Concurrency\RetryOnConcurrency;
 use Futsal\EventSourcing\Repository\AggregateRepository;
 use Futsal\EventSourcing\Store\EventStore;
 use Illuminate\Support\Facades\DB;
@@ -18,9 +19,15 @@ final class ScoreGoalHandler
         private readonly EventStore $store,
         private readonly AggregateRepository $repository,
         private readonly MatchProjector $projector,
+        private readonly RetryOnConcurrency $retry,
     ) {}
 
     public function handle(string $matchId, string $teamId, string $playerId, int $minute, bool $ownGoal = false): void
+    {
+        $this->retry->run(fn () => $this->apply($matchId, $teamId, $playerId, $minute, $ownGoal));
+    }
+
+    private function apply(string $matchId, string $teamId, string $playerId, int $minute, bool $ownGoal): void
     {
         $player = DB::table('known_players')
             ->where('id', $playerId)

@@ -14,6 +14,10 @@ return [
     |
     */
 
+    'internal' => [
+        'secret' => env('INTERNAL_HMAC_SECRET', 'local-secret'),
+    ],
+
     'postmark' => [
         'key' => env('POSTMARK_API_KEY'),
     ],

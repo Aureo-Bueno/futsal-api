@@ -7,6 +7,7 @@ namespace App\Application\Team\Handlers;
 use App\Application\Team\Projectors\TeamProjector;
 use App\Domain\Team\Team;
 use Futsal\Contracts\Topics;
+use Futsal\EventSourcing\Concurrency\RetryOnConcurrency;
 use Futsal\EventSourcing\Repository\AggregateRepository;
 use Futsal\EventSourcing\Store\EventStore;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
@@ -17,9 +18,15 @@ final class DeactivateTeamHandler
         private readonly AggregateRepository $repository,
         private readonly EventStore $store,
         private readonly TeamProjector $projector,
+        private readonly RetryOnConcurrency $retry,
     ) {}
 
     public function handle(string $id): void
+    {
+        $this->retry->run(fn () => $this->apply($id));
+    }
+
+    private function apply(string $id): void
     {
         $events = $this->store->load('team', $id);
 

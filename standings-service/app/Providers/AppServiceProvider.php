@@ -4,15 +4,25 @@ namespace App\Providers;
 
 use Aws\Sqs\SqsClient;
 use Futsal\Contracts\Internal\RequestSigner;
+use Futsal\Contracts\Internal\SecretGuard;
 use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
 {
     public function register(): void
     {
-        $this->app->singleton(RequestSigner::class, fn () => new RequestSigner(
-            (string) env('INTERNAL_HMAC_SECRET', 'local-secret'),
-        ));
+        $secret = (string) config('services.internal.secret');
+
+        if ($this->app->isProduction()) {
+            SecretGuard::assertNotDefault($secret, 'local-secret', 'INTERNAL_HMAC_SECRET');
+            SecretGuard::assertNotDefault(
+                (string) config('app.key'),
+                'base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
+                'APP_KEY',
+            );
+        }
+
+        $this->app->singleton(RequestSigner::class, fn () => new RequestSigner($secret));
 
         $this->app->singleton(SqsClient::class, fn () => new SqsClient([
             'version' => 'latest',

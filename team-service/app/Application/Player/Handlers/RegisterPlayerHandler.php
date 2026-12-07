@@ -8,6 +8,7 @@ use App\Application\Team\Projectors\TeamProjector;
 use App\Domain\Player\Exceptions\PlayerDomainException;
 use App\Domain\Player\Player;
 use Futsal\Contracts\Topics;
+use Futsal\EventSourcing\Concurrency\RetryOnConcurrency;
 use Futsal\EventSourcing\Repository\AggregateRepository;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -17,9 +18,18 @@ final class RegisterPlayerHandler
     public function __construct(
         private readonly AggregateRepository $repository,
         private readonly TeamProjector $projector,
+        private readonly RetryOnConcurrency $retry,
     ) {}
 
     public function handle(string $teamId, string $name, int $jerseyNumber): string
+    {
+        $id = (string) Str::uuid();
+        $this->retry->run(fn () => $this->apply($id, $teamId, $name, $jerseyNumber));
+
+        return $id;
+    }
+
+    private function apply(string $id, string $teamId, string $name, int $jerseyNumber): void
     {
         $team = DB::table('teams')->where('id', $teamId)->where('active', true)->first();
 
@@ -37,7 +47,6 @@ final class RegisterPlayerHandler
             throw new PlayerDomainException('Jersey number already in use');
         }
 
-        $id = (string) Str::uuid();
         $player = Player::register($id, $teamId, $name, $jerseyNumber);
 
         $this->repository->save(
@@ -45,7 +54,5 @@ final class RegisterPlayerHandler
             Topics::TEAM_EVENTS,
             fn (array $events) => $this->projector->project($events),
         );
-
-        return $id;
     }
 }

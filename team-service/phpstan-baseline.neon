@@ -1,0 +1,43 @@
+parameters:
+	ignoreErrors:
+		-
+			message: '#^Parameter \#1 \$events of static method App\\Domain\\Player\\Player\:\:reconstitute\(\) expects array\<Futsal\\EventSourcing\\DomainEvent\>, array\<Futsal\\Contracts\\EventEnvelope\> given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Application/Player/Handlers/RemovePlayerHandler.php
+
+		-
+			message: '#^Parameter \#1 \$events of static method App\\Domain\\Player\\Player\:\:reconstitute\(\) expects array\<Futsal\\EventSourcing\\DomainEvent\>, array\<Futsal\\Contracts\\EventEnvelope\> given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Application/Player/Handlers/TransferPlayerHandler.php
+
+		-
+			message: '#^Parameter \#1 \$events of static method App\\Domain\\Team\\Team\:\:reconstitute\(\) expects array\<Futsal\\EventSourcing\\DomainEvent\>, array\<Futsal\\Contracts\\EventEnvelope\> given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Application/Team/Handlers/DeactivateTeamHandler.php
+
+		-
+			message: '#^Parameter \#1 \$events of static method App\\Domain\\Team\\Team\:\:reconstitute\(\) expects array\<Futsal\\EventSourcing\\DomainEvent\>, array\<Futsal\\Contracts\\EventEnvelope\> given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Application/Team/Handlers/RenameTeamHandler.php
+
+		-
+			message: '#^Property App\\Domain\\Player\\Player\:\:\$jerseyNumber is never read, only written\.$#'
+			identifier: property.onlyWritten
+			count: 1
+			path: app/Domain/Player/Player.php
+
+		-
+			message: '#^Property App\\Domain\\Player\\Player\:\:\$name is never read, only written\.$#'
+			identifier: property.onlyWritten
+			count: 1
+			path: app/Domain/Player/Player.php
+
+		-
+			message: '#^Called ''env'' outside of the config directory which returns null when the config is cached, use ''config''\.$#'
+			identifier: larastan.noEnvCallsOutsideOfConfig
+			count: 6
+			path: app/Providers/EventSourcingServiceProvider.php

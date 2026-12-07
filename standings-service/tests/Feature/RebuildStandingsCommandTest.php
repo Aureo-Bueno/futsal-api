@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use DateTimeImmutable;
+use Futsal\Contracts\EventEnvelope;
+use Futsal\Contracts\EventType;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
@@ -14,50 +16,59 @@ final class RebuildStandingsCommandTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_rebuilds_from_match_service_event_export(): void
+    public function test_rebuilds_from_local_inbox(): void
     {
-        $stale = (string) Str::uuid();
-        $home = (string) Str::uuid();
-        $away = (string) Str::uuid();
-        $matchId = (string) Str::uuid();
+        $homeId = (string) Str::uuid();
+        $awayId = (string) Str::uuid();
+        $staleMatchId = (string) Str::uuid();
+        $staleTeamId = (string) Str::uuid();
+        $event = new EventEnvelope(
+            eventId: (string) Str::uuid(),
+            eventType: EventType::MATCH_FINISHED,
+            eventVersion: 1,
+            aggregateType: 'match',
+            aggregateId: (string) Str::uuid(),
+            aggregateVersion: 4,
+            payload: [
+                'match_id' => (string) Str::uuid(),
+                'home_team_id' => $homeId,
+                'away_team_id' => $awayId,
+                'home_score' => 3,
+                'away_score' => 1,
+            ],
+            metadata: [],
+            occurredAt: new DateTimeImmutable,
+            producer: 'match-service',
+        );
 
+        DB::table('match_results')->insert([
+            'match_id' => $staleMatchId,
+            'home_team_id' => $staleTeamId,
+            'away_team_id' => (string) Str::uuid(),
+            'home_score' => 9,
+            'away_score' => 9,
+            'processed_at' => now(),
+        ]);
         DB::table('team_standings')->insert([
-            'team_id' => $stale,
+            'team_id' => $staleTeamId,
             'points' => 99,
+            'played' => 7,
             'created_at' => now(),
             'updated_at' => now(),
         ]);
-
-        Http::fake([
-            '*match-service:8002/internal/events*' => Http::response([
-                'events' => [
-                    [
-                        'global_position' => 1,
-                        'event_id' => 'e1',
-                        'event_type' => 'match.finished',
-                        'event_version' => 1,
-                        'aggregate_type' => 'match',
-                        'aggregate_id' => $matchId,
-                        'aggregate_version' => 4,
-                        'payload' => [
-                            'match_id' => $matchId,
-                            'home_team_id' => $home,
-                            'away_team_id' => $away,
-                            'home_score' => 2,
-                            'away_score' => 0,
-                        ],
-                        'metadata' => [],
-                        'occurred_at' => '2026-11-11T10:00:00+00:00',
-                        'producer' => 'match-service',
-                    ],
-                ],
-            ], 200),
+        DB::table('inbox_events')->insert([
+            'event_id' => $event->eventId,
+            'event_type' => $event->eventType,
+            'envelope' => json_encode($event->toArray(), JSON_THROW_ON_ERROR),
+            'received_at' => now(),
         ]);
 
         $this->artisan('standings:rebuild')->assertExitCode(0);
 
-        $this->assertDatabaseMissing('team_standings', ['team_id' => $stale]);
-        $this->assertDatabaseHas('team_standings', ['team_id' => $home, 'points' => 3]);
-        $this->assertDatabaseHas('team_standings', ['team_id' => $away, 'points' => 0]);
+        $this->assertDatabaseMissing('match_results', ['match_id' => $staleMatchId]);
+        $this->assertDatabaseMissing('team_standings', ['team_id' => $staleTeamId]);
+        $this->assertDatabaseHas('match_results', ['match_id' => $event->payload['match_id']]);
+        $this->assertDatabaseHas('team_standings', ['team_id' => $homeId, 'points' => 3, 'played' => 1]);
+        $this->assertSame('complete', DB::table('projection_checkpoints')->where('projection', 'team_standings')->value('status'));
     }
 }

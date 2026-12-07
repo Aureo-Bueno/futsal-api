@@ -14,6 +14,7 @@ use Futsal\EventSourcing\Publisher\SnsPublisher;
 use Futsal\EventSourcing\Repository\AggregateRepository;
 use Futsal\EventSourcing\Store\EventStore;
 use Futsal\EventSourcing\Store\PostgresEventStore;
+use Futsal\EventSourcing\Versioning\EventUpcasterRegistry;
 use Illuminate\Support\ServiceProvider;
 
 final class EventSourcingServiceProvider extends ServiceProvider
@@ -21,6 +22,7 @@ final class EventSourcingServiceProvider extends ServiceProvider
     public function register(): void
     {
         $this->app->singleton(EventStore::class, PostgresEventStore::class);
+        $this->app->singleton(EventUpcasterRegistry::class);
         $this->app->singleton(OutboxRecorder::class);
 
         $aws = [

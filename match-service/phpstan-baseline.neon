@@ -1,0 +1,43 @@
+parameters:
+	ignoreErrors:
+		-
+			message: '#^Parameter \#1 \$events of static method App\\Domain\\Match\\MatchAggregate\:\:reconstitute\(\) expects array\<Futsal\\EventSourcing\\DomainEvent\>, array\<Futsal\\Contracts\\EventEnvelope\> given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Application/Match/Handlers/CancelMatchHandler.php
+
+		-
+			message: '#^Parameter \#1 \$events of static method App\\Domain\\Match\\MatchAggregate\:\:reconstitute\(\) expects array\<Futsal\\EventSourcing\\DomainEvent\>, array\<Futsal\\Contracts\\EventEnvelope\> given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Application/Match/Handlers/FinishMatchHandler.php
+
+		-
+			message: '#^Parameter \#1 \$events of static method App\\Domain\\Match\\MatchAggregate\:\:reconstitute\(\) expects array\<Futsal\\EventSourcing\\DomainEvent\>, array\<Futsal\\Contracts\\EventEnvelope\> given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Application/Match/Handlers/ScoreGoalHandler.php
+
+		-
+			message: '#^Parameter \#1 \$events of static method App\\Domain\\Match\\MatchAggregate\:\:reconstitute\(\) expects array\<Futsal\\EventSourcing\\DomainEvent\>, array\<Futsal\\Contracts\\EventEnvelope\> given\.$#'
+			identifier: argument.type
+			count: 1
+			path: app/Application/Match/Handlers/StartMatchHandler.php
+
+		-
+			message: '#^Called ''env'' outside of the config directory which returns null when the config is cached, use ''config''\.$#'
+			identifier: larastan.noEnvCallsOutsideOfConfig
+			count: 1
+			path: app/Console/Commands/ConsumeTeamEventsCommand.php
+
+		-
+			message: '#^Property App\\Domain\\Match\\MatchAggregate\:\:\$scheduledAt is never read, only written\.$#'
+			identifier: property.onlyWritten
+			count: 1
+			path: app/Domain/Match/MatchAggregate.php
+
+		-
+			message: '#^Called ''env'' outside of the config directory which returns null when the config is cached, use ''config''\.$#'
+			identifier: larastan.noEnvCallsOutsideOfConfig
+			count: 6
+			path: app/Providers/EventSourcingServiceProvider.php
